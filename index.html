@@ -1,0 +1,1388 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>葛洵希 | AIGC 视频创作实习生 · 3D 空间作品集</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- 字体：Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+      background: #87c0db;
+    }
+    #canvas-container { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 1; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* 毛玻璃质感 UI */
+    .glass-pill {
+      background: rgba(255, 253, 248, 0.8);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.75);
+      box-shadow: 0 8px 30px rgba(20, 45, 65, 0.14);
+      transition: all 0.25s ease;
+    }
+    body.sunset-mode .glass-pill {
+      background: rgba(34, 24, 34, 0.78);
+      border: 1px solid rgba(255, 200, 155, 0.24);
+      color: #fdf6f0;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+    }
+    body.sunset-mode .subtle-text { color: rgba(253, 240, 225, 0.78); }
+
+    /* 弹窗 */
+    .modal-backdrop {
+      background: rgba(12, 18, 26, 0.52);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    .modal-card {
+      background: rgba(255, 253, 249, 0.97);
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      box-shadow: 0 28px 70px rgba(15, 28, 42, 0.28);
+      animation: modalPop 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    body.sunset-mode .modal-card {
+      background: rgba(26, 20, 26, 0.96);
+      border: 1px solid rgba(255, 205, 165, 0.18);
+      color: #fdf6f0;
+    }
+    body.sunset-mode .modal-card table th,
+    body.sunset-mode .modal-card table td { border-color: rgba(255,255,255,0.12); }
+    body.sunset-mode .tab-btn:not(.active) { color: rgba(255,245,235,0.65); }
+    body.sunset-mode .info-box { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); }
+
+    @keyframes modalPop {
+      from { opacity: 0; transform: translateY(14px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* 允许弹窗内文字选中复制 */
+    .selectable, .selectable * { user-select: text; }
+
+    /* 悬浮标签 */
+    #hover-tooltip {
+      pointer-events: none; position: fixed; z-index: 30;
+      transform: translate(-50%, -145%); transition: opacity 0.15s ease; white-space: nowrap;
+    }
+
+    /* Toast */
+    #toast {
+      position: fixed; top: 24px; left: 50%; transform: translateX(-50%) translateY(-20px);
+      z-index: 70; opacity: 0; pointer-events: none; transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Tab 样式 */
+    .tab-btn {
+      padding: 0.48rem 0.9rem; font-size: 0.8rem; font-weight: 600; border-radius: 999px;
+      color: #57534e; transition: all 0.18s ease; cursor: pointer; white-space: nowrap;
+    }
+    .tab-btn.active { background: #0f766e; color: #ffffff; }
+    body.sunset-mode .tab-btn.active { background: #d97706; color: #ffffff; }
+
+    .info-box {
+      background: rgba(15, 23, 42, 0.035);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      border-radius: 1rem;
+    }
+
+    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(120,120,128,0.35); border-radius: 999px; }
+
+    /* 加载层 */
+    #loader {
+      position: fixed; inset: 0; z-index: 100; background: #e8dcc8;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      transition: opacity 0.45s ease, visibility 0.45s ease;
+    }
+    #loader.hidden { opacity: 0; visibility: hidden; }
+  </style>
+</head>
+<body class="text-neutral-900">
+
+  <!-- 加载层 -->
+  <div id="loader">
+    <div class="w-10 h-10 border-2 border-teal-800/20 border-t-teal-700 rounded-full animate-spin mb-4"></div>
+    <p class="text-sm font-medium tracking-wide text-neutral-700">正在渲染海边 AIGC 作品展台...</p>
+  </div>
+
+  <!-- 3D 画布 -->
+  <div id="canvas-container"></div>
+
+  <!-- 悬浮标签 -->
+  <div id="hover-tooltip" class="opacity-0 glass-pill px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-2">
+    <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+    <span id="tooltip-text">点击查看</span>
+  </div>
+
+  <!-- Toast 通知 -->
+  <div id="toast" class="px-4 py-2.5 rounded-full bg-neutral-900 text-white text-xs font-medium shadow-xl flex items-center gap-2">
+    <span>✅</span>
+    <span id="toast-text">已复制</span>
+  </div>
+
+  <!-- 左上角标题 -->
+  <header class="fixed top-0 left-0 right-0 z-20 flex items-start justify-between p-4 sm:p-6 pointer-events-none">
+    <div class="pointer-events-auto">
+      <h1 class="text-xl sm:text-2xl font-bold tracking-tight leading-tight drop-shadow-sm">葛洵希</h1>
+      <p class="subtle-text text-xs sm:text-sm text-neutral-700 mt-0.5 flex items-center gap-1.5">
+        <span class="inline-block w-1.5 h-1.5 rounded-full bg-teal-600 animate-pulse"></span>
+        AIGC 视频创作实习生
+      </p>
+    </div>
+    <div class="pointer-events-auto">
+      <button onclick="openVideoManager()" class="glass-pill px-3.5 py-2 rounded-full text-xs sm:text-sm font-semibold flex items-center gap-1.5 hover:scale-105 active:scale-95 cursor-pointer">
+        <span>🎬</span>
+        <span>视频链接</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 左下角：HR 极速平面模式 -->
+  <div class="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-20">
+    <button onclick="openListOverlay()" class="glass-pill px-4 py-2.5 rounded-full text-xs sm:text-sm font-semibold flex items-center gap-2 hover:scale-105 active:scale-95 cursor-pointer">
+      <span>≡</span>
+      <span>项目列表</span>
+    </button>
+  </div>
+
+  <!-- 中间底部轻提示 -->
+  <div class="hidden md:flex fixed bottom-6 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
+    <div class="glass-pill px-3.5 py-1.5 rounded-full text-[11px] font-medium opacity-85">
+      移动鼠标丝滑漫游视角 · 点击木箱观看视频与完整分镜 · 点击简历夹/名片座查看详情
+    </div>
+  </div>
+
+  <!-- 右下角：光线模式切换 -->
+  <div class="fixed bottom-20 left-4 sm:bottom-24 sm:left-6 z-20">
+    <div class="glass-pill p-1.5 rounded-full flex items-center gap-1">
+      <button id="btn-day" onclick="setLightingMode('day')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer bg-teal-700 text-white" title="海边日光">
+        ☀️ <span class="hidden sm:inline">海边日光</span>
+      </button>
+      <button id="btn-sunset" onclick="setLightingMode('sunset')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer hover:bg-black/5" title="日落暗调">
+        🌅 <span class="hidden sm:inline">日落暗调</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- 通用详情弹窗 -->
+  <div id="detail-modal" class="fixed inset-0 z-40 hidden items-center justify-center p-3 sm:p-6 modal-backdrop" onclick="if(event.target === this) closeModal()">
+    <div class="modal-card w-full max-w-4xl max-h-[90vh] rounded-3xl overflow-hidden flex flex-col">
+      <!-- 弹窗顶部 -->
+      <div class="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-black/10 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span id="modal-badge" class="text-[11px] sm:text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 shrink-0">项目</span>
+          <h2 id="modal-title" class="text-sm sm:text-lg font-bold truncate">标题</h2>
+        </div>
+        <button onclick="closeModal()" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-black/10 transition cursor-pointer text-xl leading-none shrink-0">×</button>
+      </div>
+      <!-- 弹窗正文（可滚动 + 可选中文本） -->
+      <div id="modal-body" class="p-4 sm:p-6 overflow-y-auto custom-scroll space-y-5 text-sm leading-relaxed selectable"></div>
+    </div>
+  </div>
+
+  <!-- HR 极速平面模式（2D 列表覆盖层） -->
+  <div id="list-overlay" class="fixed inset-0 z-50 hidden flex-col bg-[#f5efe4]/95 backdrop-blur-xl text-neutral-900 overflow-hidden">
+    <div class="flex items-center justify-between px-6 py-5 border-b border-black/10 max-w-4xl w-full mx-auto">
+      <div>
+        <h2 class="text-xl font-bold">葛洵希 · 作品集与简历速览</h2>
+        <p class="text-xs text-neutral-600 mt-0.5">AIGC 视频创作实习生 · 1月上旬可到岗（实习3个月，每周5天）</p>
+      </div>
+      <button onclick="closeListOverlay()" class="px-4 py-2 rounded-full bg-neutral-900 text-white text-xs sm:text-sm font-semibold hover:opacity-90 transition cursor-pointer">
+        返回 3D 海滩
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto custom-scroll px-6 py-6 max-w-4xl w-full mx-auto space-y-5">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <button onclick="closeListOverlay(); openModal('resume');" class="text-left p-5 rounded-2xl bg-white shadow-sm border border-black/5 hover:shadow-md transition cursor-pointer">
+          <div class="text-xs font-semibold text-teal-700 mb-1">📄 个人简历 RESUME</div>
+          <div class="font-bold text-base">南京工程学院 · 产品设计（2024–2028）</div>
+          <p class="text-xs text-neutral-500 mt-1">查看完整技能栈、到岗时间与个人优势</p>
+        </button>
+        <div class="p-5 rounded-2xl bg-white shadow-sm border border-black/5 flex flex-col justify-between gap-2">
+          <div>
+            <div class="text-xs font-semibold text-amber-700 mb-1">📬 联系方式 CONTACT</div>
+            <div class="text-sm font-semibold">电话：15851916528</div>
+            <div class="text-sm font-semibold">邮箱：2606068047@qq.com</div>
+          </div>
+          <div class="flex gap-2 mt-1">
+            <button onclick="copyToClipboard('15851916528')" class="px-3 py-1.5 rounded-full bg-neutral-900 text-white text-xs font-medium cursor-pointer hover:opacity-90">复制电话</button>
+            <button onclick="copyToClipboard('2606068047@qq.com')" class="px-3 py-1.5 rounded-full bg-neutral-100 text-neutral-800 text-xs font-medium cursor-pointer hover:bg-neutral-200">复制邮箱</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 gap-4">
+        <div onclick="closeListOverlay(); openModal('dream');" class="p-5 rounded-2xl bg-white shadow-sm border border-black/5 hover:shadow-md transition cursor-pointer">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="font-bold text-base">01 《梦》 — 写实电影感 AI 短片（无限循环叙事）</h3>
+            <span class="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">16:9 · 约 69 秒 · 9 镜</span>
+          </div>
+          <p class="text-xs text-neutral-600 mt-1.5">工具：即梦 AI、LibTV、happywan · 含成片播放、6段式剧本、角色固定特征词、完整9镜分镜提示词与返修复盘。</p>
+        </div>
+        <div onclick="closeListOverlay(); openModal('piggy');" class="p-5 rounded-2xl bg-white shadow-sm border border-black/5 hover:shadow-md transition cursor-pointer">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="font-bold text-base">02 《小猪妹》 — AI 角色短视频（萌系日常）</h3>
+            <span class="text-xs px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700">9:16 竖屏 · 约 31.7 秒 · 7 镜</span>
+          </div>
+          <p class="text-xs text-neutral-600 mt-1.5">工具：Gemini (Google Flow) · 含成片播放、角色固定提示词、完整7镜分镜表、双语版本说明与返修观察。</p>
+        </div>
+        <div onclick="closeListOverlay(); openModal('banzhu');" class="p-5 rounded-2xl bg-white shadow-sm border border-black/5 hover:shadow-md transition cursor-pointer">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="font-bold text-base">03 《伴筑》 — 产品设计 × AI 场景可视化</h3>
+            <span class="text-xs px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">16:9 · 约 44 秒 · 10 镜</span>
+          </div>
+          <p class="text-xs text-neutral-600 mt-1.5">工具：自建三维建模（Rhino 等）+ 即梦 AI · 含成片播放、产品多形态逻辑、完整10镜分镜表与返修记录。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. 完整真实文档数据（一字不缩减，含 3 个项目完整分镜与提示词）
+    // =========================================================================
+    const VIDEO_STORAGE_KEY = 'ge_xunxi_portfolio_videos_v1';
+    const VIDEO_SEARCH_NAMES = {
+      dream: '梦.mp4',
+      piggy: '小猪妹中文版.mp4',
+      banzhu: 'SAIC07-02-0688  伴筑-模块化可成长婴儿设计.mp4'
+    };
+
+    function getSavedVideoMap() {
+      try {
+        const raw = localStorage.getItem(VIDEO_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function saveVideoUrl(type, url) {
+      const trimmed = (url || '').trim();
+      const map = getSavedVideoMap();
+      if (trimmed) {
+        map[type] = trimmed;
+      } else {
+        delete map[type];
+      }
+      try {
+        localStorage.setItem(VIDEO_STORAGE_KEY, JSON.stringify(map));
+      } catch {
+        // 忽略存储受限异常
+      }
+      return trimmed;
+    }
+
+    function getEffectiveVideoSrc(type) {
+      const saved = getSavedVideoMap()[type];
+      if (saved) return saved;
+      return PROJECTS[type] ? PROJECTS[type].videoSrc : '';
+    }
+
+    function normalizePlayableVideoUrl(url) {
+      const trimmed = (url || '').trim();
+      if (!trimmed) return { kind: 'empty', src: '' };
+      // 常见网盘/视频分享页若不是直链，提示用户可走外链或改用直链 MP4
+      const isDirectVideo = /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(trimmed) || trimmed.startsWith('blob:');
+      return { kind: isDirectVideo ? 'direct' : 'link', src: trimmed };
+    }
+
+    const PROJECTS = {
+      dream: {
+        badge: '01 · 概念短片 · 无限循环叙事',
+        title: '《梦》— 写实电影感 AI 短片',
+        videoSrc: 'videos/dream.mp4',
+        aspectClass: 'aspect-video',
+        meta: [
+          ['项目类型', '个人 AI 短片（剧情 / 悬疑 / 写实电影感）'],
+          ['画幅 / 时长', '16:9 ｜ 约 69 秒'],
+          ['生成方式', '先出静态关键帧验收，再逐镜图生视频'],
+          ['使用工具', '即梦 AI、LibTV、happywan'],
+          ['个人角色', '策划 / 剧本与分镜 / 提示词 / 画面生成 / 后期剪辑'],
+          ['完成时间', '2026 年 12 月']
+        ],
+        overview: '《梦》是一部以“死亡—重开”无限循环为设定的写实电影感 AI 短片。主角与另外三人被关进一个虚拟空间，受一名黑衣女人掌控；违令即被抹杀并重置回开局。主角在一次次轮回中先伪装顺从，暗中寻找破局机会，最终在一场暴雨淹没校园的局中，折断圆珠笔作为利器完成反杀；片尾新轮回里，阿姨递来一把拆散的美工刀，留下下一次抉择的尾钩。整体采用低饱和灰蓝冷调，接近去色处理，以冷白顶光与雾气营造压抑、空旷的氛围。',
+        compliance: '本片人物、场景均由 AI 工具生成，属虚构剧情练习；画面中人物为 AI 生成虚拟形象，无真实可识别肖像。',
+        characters: [
+          { name: '主角（“我”）', desc: '二十岁上下的中国年轻女性，利落低马尾、发梢略湿贴额，颧骨清晰，面色苍白疲惫，左眉尾有一道很浅的疤；宽松灰色连帽卫衣、深色长裤、灰白旧运动鞋；低饱和灰蓝色调，冷白顶光均匀无方向感，轻微胶片颗粒。' },
+          { name: '男老师（被救者）', desc: '五十岁上下的中国男性，短发微乱、面色疲惫凝重；浅蓝色衬衫袖口卷起，深色西裤，黑色旧皮鞋；颈挂深蓝色工牌挂绳与空卡套；神情压抑克制。' },
+          { name: '三名伙伴', desc: '两男一女，约二十岁，统一灰色圆领长袖上衣、深色长裤、灰白运动鞋；并排直立、面无表情，造型高度同质化，呈现被规训的“同类”质感。' },
+          { name: '掌控者女人', desc: '成年女性，仅露出下巴与下半张脸，不露全脸；黑色立领收腰长大衣、深色长裤、黑色皮鞋，双手交叠于身前；姿态克制、权威而神秘。' },
+          { name: '阿姨（尾钩角色）', desc: '盘发、身着深色衣物，出现在片尾昏暗走廊；形象温和，是递出美工刀、提醒主角注意安全的人。' }
+        ],
+        scenes: [
+          '虚拟空间大厅：空旷冷调大厅，方格发光吊顶，水泥地面一串脚印延伸向雾气深处。',
+          '高台：雾中孤立的长方体水泥高台，极简灰蓝，对应开局“高台对峙”。',
+          '被淹校园（航拍）：暴雨中被洪水淹没的校园与操场，阴沉冷灰，带监控记录感。',
+          '被淹学校走廊：老旧教学楼走廊，积水漫过地面，公告栏与拖把靠墙而立。'
+        ],
+        script: [
+          '1. 囚禁与规则：主角与另外三名伙伴被拉入无边界虚拟空间，必须服从黑衣女人指令，违令即被抹杀重置。',
+          '2. 初次觉醒，随即暴露：第一次刚萌生自我意识就被察觉，眼前一黑重置回开局：四人并排立于高台。',
+          '3. 伪装蛰伏：重复到第二次、第三次，主角彻底清醒，表面顺从，暗中观察规则寻找破局缝隙。',
+          '4. 暴雨淹校：执行任务途中暴雨淹没校园，主角在水中救出男老师，开始怀疑洪水是女人一伙的阴谋。',
+          '5. 反杀与反复循环：掰断圆珠笔磨成利刃趁女人转身刺向对方，多次失败重开。',
+          '6. 新轮回的尾钩：世界再次重置，阿姨递来一把拆散的美工刀叮嘱注意安全，主角冷静装回刀片准备下一次抉择。'
+        ],
+        storyboard: [
+          { no: '镜头 01｜高台对峙', cam: '全景 / 缓慢推进', act: '高台上的四人微微呼吸、神情紧绷地盯着对面；平地上的黑衣女人一动不动，冷冷回视，冷雾缓缓飘动。', snd: '环境低噪，雾气流声', prompt: '镜头极其缓慢地向前推进。左侧高台阶上的四个人微微呼吸，神情紧绷地盯着对面；平地上的黑衣女人一动不动，冷冷回视，周围冷雾缓缓飘动。电影感慢节奏，写实光影。' },
+          { no: '镜头 02｜意识觉醒与暴露', cam: '特写 / 固定微手持', act: '主角眼神由迷茫呆滞转为清醒锐利，瞳孔微缩，呼吸一滞；画面边缘轻微闪烁失焦。', snd: '呼吸停顿，轻微电流声', prompt: '固定机位微微手持晃动。主角女生的眼神从迷茫呆滞突然变得清醒、锐利，瞳孔微微收缩，呼吸一滞。画面边缘出现极其轻微的闪烁和失焦。' },
+          { no: '镜头 03｜重开重置', cam: '俯拍 / 缓缓下压', act: '主角像从噩梦中惊醒般猛地低头吸气，双手微握；地面混凝土上的发光细纹像倒带一样向内收缩。', snd: '倒带音效，心跳声', prompt: '镜头从斜上方缓缓下压。主角女生像刚从噩梦中惊醒一样猛地低头吸气，双手微微握紧，地面混凝土上的发光细纹像倒带一样缓缓向内收缩。' },
+          { no: '镜头 04｜暴雨淹校', cam: '全景 / 手持拉远升高', act: '倾盆暴雨砸在水面激起密集水花，四人浑身湿透在齐膝洪水中微微发抖，抬手抹掉脸上滑腻的雨水。', snd: '暴雨声，水声，衣料摩擦', prompt: '手持镜头微微晃动并缓缓拉远升高。倾盆暴雨狠狠砸在水面上激起密集水花，四人浑身湿透在齐膝浑浊洪水中微微发抖，抬手抹了一把脸上滑腻的雨水，远处的校园完全被水吞没。' },
+          { no: '镜头 05｜水中救人', cam: '中近景 / 剧烈手持', act: '暴雨中主角拼尽全力，把浑身湿透的男老师从浑浊水面下往上拽出，水花四溅。', snd: '挣扎水声，喘息声', prompt: '剧烈晃动的纪实手持镜头。暴雨中，主角女生拼尽全力双臂发力，把浑身湿透的男老师从浑浊的水面下往上拽出来，水花四处飞溅，周围的书包随波浪剧烈摇晃。' },
+          { no: '镜头 06｜被召回对峙', cam: '中景 / 过肩绕出推近', act: '前景黑衣女人轮廓不动，对面主角头发滴水、胸口剧烈起伏，缓缓抬头，眼神转为冰冷决绝。', snd: '低沉环境音，脚步声', prompt: '镜头缓慢从黑衣女人的肩膀后方绕出推近。前景黑衣女人的轮廓一动不动，对面的主角女生头发还在滴水，胸口剧烈起伏，缓缓抬起头，眼神由警惕转为冰冷的决绝。' },
+          { no: '镜头 07｜折断笔', cam: '微距特写 / 固定微震', act: '沾满水珠的双手猛然发力，将塑料圆珠笔“咔”地折断，露出尖锐断口，随即攥紧断笔。', snd: '笔身折断声，水珠滴落', prompt: '微距固定镜头带轻微震动。沾满水珠的双手猛然发力，将写字板旁的塑料圆珠笔“咔”地一声狠狠折断，露出尖锐的断口，随后手指迅速攥紧断笔，水珠震落。' },
+          { no: '镜头 08｜洪水阴谋监控视角', cam: '航拍 / 监控固定平移', act: '暴雨持续冲刷被洪水淹没的学校与街道，浑浊水面不断泛起涟漪，画面带轻微监控噪点。', snd: '暴雨声，低频嗡鸣', prompt: '航拍固定监控视角极其缓慢地平移。暴雨持续冲刷着被洪水淹没的学校和街道，昏暗的浑浊水面不断泛起涟漪，画面带有轻微的监控噪点感。' },
+          { no: '镜头 09｜新轮回：阿姨递美工刀', cam: '近景 / 缓慢推进', act: '昏黄廊灯微闪，阿姨把拆开的美工刀轻轻递出；主角接过冷静把刀片推回卡槽，抬眼看向镜头外。', snd: '廊灯电流声，轻缓音乐', prompt: '缓慢推进的近景镜头。昏黄的廊灯微微闪烁，阿姨将拆开的美工刀轻轻递出；主角女生接过刀柄与刀片，低头冷静地把刀片推回卡槽里，动作缓慢而坚定，随后微微抬眼看向镜头外。' }
+        ],
+        workflow: [
+          '剧本与分镜：确定主线，拆解为 9 个镜头，逐镜写明景别、动作、声音与时长。',
+          '角色 / 场景资产：先出角色设定图、场景底图与固定特征词，锁定一致性。',
+          '关键帧生成：逐镜生成静态关键帧，验收人物、道具、站位与画风。',
+          '图生视频：关键帧确认后再生成动态片段，一镜一动作，控制运动幅度。',
+          '后期合成：剪辑节奏、配音 / 音效、字幕与包装。'
+        ],
+        revisions: [
+          '道具一致性：初版“折断笔”道具与角色设定不一致，重新生成并修正道具细节后完善。',
+          '流程沉淀：形成「关键帧验收 → 图生视频 → 逐镜复核」的可控流程，大幅降低返工率。'
+        ],
+        strengths: '风格高度统一（冷灰蓝调、雾气与电影感光影一致）；从剧本到后期闭环完整；主角与群像跨镜可识别度高。',
+        limits: '部分手部与道具特写稳定性仍待提升；叙事偏抽象需配合讲解；群像面孔存在一定同质化。',
+        nextSteps: '补充角色多视角设定图；优化手部与道具特写；完善音效层次、BGM 与环境音设计。'
+      },
+      piggy: {
+        badge: '02 · AI 角色短视频 · 萌系日常',
+        title: '《小猪妹》— AI 角色短视频',
+        videoSrc: 'videos/piggy.mp4',
+        aspectClass: 'aspect-[9/16] max-h-[420px] mx-auto',
+        meta: [
+          ['项目类型', 'AI 角色短视频（萌系 / 商业短视频向）'],
+          ['画幅 / 时长', '9:16 竖屏 ｜ 约 31.7 秒'],
+          ['生成方式', '角色与场景经 Gemini 生成后，按镜头图生视频'],
+          ['使用工具', 'Gemini（Google Flow）'],
+          ['版本说明', '中文版 / 英文版仅配音与字幕不同，画面一致'],
+          ['完成时间', '2026 年 11 月']
+        ],
+        overview: '姐姐即将回家，小猪妹在卧室里期待并准备迎接。全片围绕“等待—期待—收拾准备”的轻快情绪展开，用看日历、整理床铺等日常动作表现角色的雀跃与贴心，呈现温暖治愈的 3D 毛绒皮克斯式风格。',
+        compliance: '本片角色与场景均由 AI 工具生成，属虚构练习内容；角色为 AI 生成虚拟形象，未使用真实可识别的个人肖像。',
+        characters: [
+          { name: '小猪妹（固定特征词）', desc: '粉色绒毛质感的卡通小猪，身体圆润饱满，大而软的粉色耳朵，圆大眼睛，粉色猪鼻，身后一小卷尾巴；3D 毛绒渲染，细腻毛发，暖调柔和光影，皮克斯式可爱风格，表情生动。' }
+        ],
+        scenes: [
+          '温暖卧室：木地板、床铺、木质衣柜与书架、窗边柔和日光；整体明快暖调，营造居家、安心、期待的氛围。'
+        ],
+        script: [
+          '开篇（镜头 1–2）：看日历发现姐姐今天回家，开心得蹦起来。',
+          '准备（镜头 3–6）：抱衣物走动、整理床铺、拿扫帚拖把打扫房间、按开加湿器布置氛围。',
+          '收尾（镜头 7）：双手叉腰满意环顾房间，凑近镜头乖巧收尾。'
+        ],
+        storyboard: [
+          { no: '镜头 1｜发现日期', cam: '中景 / 固定机位', act: '小猪妹站在墙边日历前，抬爪指向红圈日期，侧头一看——姐姐今天要回来了。', snd: '轻快 BGM，翻日历轻响', prompt: '粉色绒毛卡通小猪站在温暖卧室的木质墙边，抬头看向墙上的台历，抬起一只前爪指向日历上被红圈圈出的日期，侧头认真注视；圆润身体、大耳朵、圆眼、粉色猪鼻、卷尾；木质书架与窗帘背景，窗边暖色午后光，3D 毛绒质感，可爱明快，竖屏构图。' },
+          { no: '镜头 2｜暗自开心', cam: '近景 / 轻微跳跃', act: '闭眼微笑，忍不住蹦起来，双爪抬到脸旁咧嘴笑开。', snd: '轻快 BGM，愉悦蹦跳音效', prompt: '粉色绒毛小猪近景，先闭眼微笑、嘴角上扬，随即开心地轻轻蹦起，两只前爪抬到脸颊旁，咧嘴露出灿烂笑容；神情雀跃期待；暖光卧室背景虚化，细腻毛发质感，暖色柔光，3D 毛绒风格。' },
+          { no: '镜头 3｜抱衣物走动', cam: '中全景 / 固定机位', act: '抱起一叠叠好的衣物和被褥，在卧室木地板上轻快地走来走去。', snd: '轻快 BGM，脚步声、衣物摩擦声', prompt: '粉色绒毛小猪怀里抱着一叠叠好的浅色衣物和被褥，在暖调卧室的木地板上轻快向前走；床铺、木质衣柜与窗边日光为背景，暖色光线，3D 毛绒质感，居家温馨氛围。' },
+          { no: '镜头 4｜整理床铺', cam: '近景 / 固定机位', act: '趴到床边，把被子一点点铺平、叠整齐。', snd: '轻快 BGM，布料摩擦声', prompt: '粉色绒毛小猪趴在床边，前爪轻搭在浅色被子上，低头把被面一点点铺平、叠整齐；卧室床铺与暖光背景，柔和暖色光线，3D 毛绒质感，角色近景。' },
+          { no: '镜头 5｜打扫房间', cam: '中景 / 固定机位', act: '拿起小扫帚扫地，碎屑尘土轻轻扬起；又换拖把把木地板拖干净。', snd: '轻快 BGM，扫地 / 拖地声', prompt: '粉色绒毛小猪握着一把小扫帚清扫卧室木地板，细小碎屑和尘土随动作轻轻扬起，闭眼笑着用力；随后换拖把把地板拖干净；暖调卧室、木质家具，暖色日光，3D 毛绒质感。' },
+          { no: '镜头 6｜布置氛围', cam: '中近景 / 固定机位', act: '拖把靠在床边，伸手按开床头柜上的加湿器，白雾缓缓冒出。', snd: '轻快 BGM，加湿器轻响', prompt: '粉色绒毛小猪站在床边，拖把斜靠在一旁，伸出前爪按开床头柜上的白色加湿器，淡淡白雾缓缓冒出；侧头露出满足微笑；卧室床铺与暖黄灯光背景，温润暖色光线，3D 毛绒质感。' },
+          { no: '镜头 7｜满意收尾', cam: '近景 → 特写 / 缓慢推近', act: '双手叉腰满意环顾房间，推近笑叹“看起来太完美了！”，双爪交叠身前结束。', snd: '轻快 BGM 渐弱，满足轻叹', prompt: '粉色绒毛小猪双手叉腰站在卧室中央，环顾布置好的房间，一脸满意；镜头缓缓推近到脸部特写，圆眼明亮、咧嘴微笑，最后两只前爪交叠在身前，期待又乖巧地看向镜头；暖调卧室背景，柔和暖色光，3D 毛绒质感。' }
+        ],
+        workflow: [
+          '主题与角色设计：确定皮克斯式毛绒质感与固定特征词。',
+          '场景锚点：生成统一暖调木质卧室场景。',
+          '逐镜生成：按 7 镜脚本使用 Gemini (Google Flow) 生成视频片段。',
+          '双语包装：后期剪辑、配音与中英文双版字幕标题条包装。'
+        ],
+        revisions: [
+          '画面文字：日历上的英文与手写字样不够规整，需逐帧核对拼写与排版，避免错字乱码。',
+          '手部与道具：抱衣物、整理被子时需检查前爪与道具接触是否自然，防止穿模或融合。',
+          '跨镜一致性：逐镜核对毛色、鼻型、耳朵与卷尾特征保持一致。'
+        ],
+        strengths: '角色跨镜形象稳定，暖调居家氛围统一，标题条与字幕包装完整；动作简单明确，翻车点较少。',
+        limits: '镜头语言偏简单，以固定中近景为主，景别与运镜变化不足。',
+        nextSteps: '补充景别与运镜变化（如跟随走动、推镜）；进一步优化手部与道具接触及画面内文字。'
+      },
+      banzhu: {
+        badge: '03 · 产品设计 × AI 场景可视化',
+        title: '《伴筑》— 模块化可成长婴儿围栏',
+        videoSrc: 'videos/banzhu.mp4',
+        aspectClass: 'aspect-video',
+        meta: [
+          ['项目类型', '产品设计 + AI 场景可视化短片'],
+          ['画幅 / 时长', '16:9 ｜ 约 44 秒'],
+          ['制作链路', '自建三维建模（Rhino 等）→ 即梦 AI 生成场景与人物 → 后期剪辑包装'],
+          ['使用工具', 'Rhino 等三维建模、即梦 AI、剪辑软件'],
+          ['个人角色', '产品设计与建模 / 场景与人物 AI 生成 / 提示词 / 剪辑与字幕'],
+          ['完成时间', '2026 年 09 月 / 12 月整理']
+        ],
+        overview: '“伴筑”是一款模块化、可成长的婴儿围栏。以统一的圆柱软体单元为基本构件，通过连接与绕叠在「围护、收纳、坐具、置物」之间切换形态，解决传统婴儿围栏使用周期短的痛点。产品结构、CMF（低饱和粉色软包、圆角、圆点连接件）与三维建模均为自主设计，AI 负责生成家居环境与使用者，验证「资产驱动生成」的可控链路。',
+        compliance: '本片产品设计、结构与三维模型为本人原创；场景与人物画面由即梦 AI 生成，人物均为 AI 虚拟形象，无真实可识别肖像。',
+        characters: [
+          { name: '产品设定（CMF 与结构）', desc: '低饱和粉色圆柱软体单元，圆角防磕碰，柱顶嵌有圆形连接孔与卡扣；可单独立放、并排、绕叠围合，高度约与婴儿站立视线齐平。' },
+          { name: '人物设定（场景说明）', desc: '约一岁左右婴儿（浅色连体衣）；三四岁女孩（浅色长袖、双马尾）。仅作为产品使用者说明功能，不作为角色一致性主要证据。' }
+        ],
+        scenes: [
+          '原木色家居空间：浅木地板、米色墙面、木质玩具架与矮柜，窗边自然侧光，突出粉色产品的柔和与干净。'
+        ],
+        script: [
+          '围护形态（镜头 1–3）：围栏全貌、婴儿在围栏内自由探索、成年人调整卡扣连接。',
+          '收纳形态（镜头 4–6）：单元卷曲成竖向圆柱，放入毛绒玩具与文具积木，节省空间。',
+          '坐具与多形态（镜头 7–9）：排列调整、顶部加软垫成矮凳、多种形态同框展示。',
+          '生活场景（镜头 10）：三四岁女孩坐在坐凳上画画，完成“可成长陪伴”价值闭环。'
+        ],
+        storyboard: [
+          { no: '镜头 1｜多形态围栏全貌', cam: '全景 / 缓推', act: '木地板居室中粉色圆柱围栏围合成方形区域，婴儿坐其中玩玩具。', snd: '轻快背景音乐', prompt: '暖色原木家居客厅，粉色圆柱软体围栏围合成方形区域，围栏内一名约一岁婴儿坐着玩彩色玩具；浅木地板、米色墙面，窗边自然侧光，柔和明亮，产品摄影质感，写实家居氛围。' },
+          { no: '镜头 2｜日常围护 · 自由探索', cam: '中景 / 固定', act: '婴儿在围栏内爬行、伸手拿玩具，围栏形成安全活动边界。', snd: '轻快背景音乐，玩具轻响', prompt: '粉色圆柱婴儿围栏内，婴儿趴着向前爬行，伸手去拿地上的彩色小玩具；围栏高度与婴儿视线齐平，暖光家居背景，画面温馨明亮，写实产品使用场景。' },
+          { no: '镜头 3｜拼接与调节', cam: '近景 / 手部特写', act: '成年人的手调整围栏单元之间的连接件，改变围合形状与数量。', snd: '卡扣轻响', prompt: '成年人双手握住粉色圆柱软体单元，调整单元之间的卡扣连接，改变围栏形状；手部特写，浅木地板背景，柔和自然光，产品细节清晰，写实质感。' },
+          { no: '镜头 4｜卷曲收纳 · 成柱', cam: '中景 / 固定', act: '多个单元卷曲缠绕后立起，形成竖向圆柱。', snd: '布料摩擦声', prompt: '粉色圆柱软体单元卷曲缠绕后竖直立起，形成中空圆柱形收纳柱，多个柱体并列置于原木地板上；米色墙面与木质家具背景，窗边柔和光，产品静物展示质感。' },
+          { no: '镜头 5｜收纳状态 · 放入物品', cam: '近景 / 俯拍', act: '手把毛绒玩具放入圆柱内部，展示收纳功能。', snd: '轻缓音乐', prompt: '俯视视角，成年人一只手将毛绒小熊放入粉色圆柱收纳柱的中空内部；柱顶可见圆形连接孔排布，浅木地板背景，柔和暖光，产品功能演示质感。' },
+          { no: '镜头 6｜圆柱收纳 · 节省空间', cam: '近景 / 俯拍', act: '柱内装满画笔、剪刀、彩珠、木块等文具与玩具。', snd: '轻缓音乐，物品碰撞声', prompt: '俯视视角，粉色圆柱收纳柱内部装满彩色画笔、绿色剪刀、彩色珠子与木质积木等物品，柱体作为收纳筒使用；周围另有数个同类柱体，浅木地板与木质柜背景，暖光，产品细节清晰。' },
+          { no: '镜头 7｜排列调整 · 适应空间', cam: '中景 / 横移', act: '多个柱体排成一排，手推动调整间距与排列方式。', snd: '轻缓音乐，推动摩擦声', prompt: '三个粉色圆柱收纳柱在浅木地板上排成一排，成年人手推动其中一个柱体调整位置与间距；米色墙面与浅色地毯，窗边自然光，产品灵活组合的展示感。' },
+          { no: '镜头 8｜组合形态 · 坐凳', cam: '中景 / 固定', act: '多个柱体成组并列，顶部加软垫，形成可坐的矮凳。', snd: '轻缓音乐', prompt: '多个粉色圆柱软体单元成组并列，顶部放置一块浅色坐垫，组合成矮凳；旁边还有收纳柱与置物台，浅木地板与米色墙面，柔和暖光，产品组合形态展示。' },
+          { no: '镜头 9｜多形态并置', cam: '全景 / 缓拉', act: '坐凳、笔筒收纳、积木台等多种形态同框。', snd: '轻缓音乐', prompt: '同一空间内并置展示粉色圆柱模块的多种形态：带坐垫的矮凳、插满画笔的收纳筒、放着木质积木的小台面；浅木地板、木质儿童家具背景，明亮自然光，产品组合展示全景。' },
+          { no: '镜头 10｜生活场景收尾', cam: '中景 → 近景', act: '约三四岁女孩坐在坐凳上画画，以微笑收尾。', snd: '轻快音乐收尾', prompt: '三四岁女孩坐在粉色圆柱坐凳上，在木质矮桌前低头画画，桌上放着绘本与积木，周围是粉色收纳柱与玩具；暖光儿童房，窗边自然光，温馨日常，写实摄影质感。' }
+        ],
+        workflow: [
+          '产品设计：确定模块化概念、单元尺寸、连接方式与 CMF 方案。',
+          '三维建模：自建围栏单元与组合形态模型，作为形态与比例依据。',
+          '场景生成：以建模结果为参考，用即梦 AI 生成家居场景与使用人物。',
+          '分镜串联：按围护 → 收纳 → 坐具 → 生活场景组织 10 个镜头。',
+          '后期包装：剪辑节奏、手动添加字幕文案、背景音乐与调色。'
+        ],
+        revisions: [
+          '字幕文字错误：AI 生成/识别的编号字样不稳定（如“01”“05”显示为“o1”“os”），后续改为在剪辑软件中手动添加字幕。',
+          '手部与产品接触：逐帧检查拼接、放入物品等镜头，避免手指数量或边缘穿模。',
+          '字幕节奏与一致性：按动作节点拆短字幕；统一各镜头单元高度、圆点排布与卡扣位置。'
+        ],
+        strengths: '解决真实产品生命周期短的痛点；先建模再 AI 生成场景，形态可控；一镜一功能，信息传达效率高。',
+        limits: '镜头语言偏产品演示，缺少叙事与情绪；AI 生成画面内文字不可靠。',
+        nextSteps: '补充结构爆炸图与尺寸标注；补拍/生成组装过程镜头；统一字幕规范。'
+      }
+    };
+
+    // =========================================================================
+    // 2. Three.js 核心初始化（ACESFilmicToneMapping + 高精度阴影 + 消除 Z-fighting）
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2('#d2e4ec', 0.013);
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.5, 220);
+    const baseCamPos = new THREE.Vector3(0, 2.35, 9.2);
+    camera.position.copy(baseCamPos);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    // =========================================================================
+    // 3. 天空穹顶（渐变 + 蓬松彩绘云层）
+    // =========================================================================
+    function createSkyTexture(top, mid, horizon, cloudAlpha) {
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 512;
+      const ctx = c.getContext('2d');
+      const g = ctx.createLinearGradient(0, 0, 0, 512);
+      g.addColorStop(0.0, top);
+      g.addColorStop(0.38, mid);
+      g.addColorStop(0.54, horizon);
+      g.addColorStop(1.0, horizon);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 1024, 512);
+
+      // 柔和蓬松的水平线云朵
+      for (let i = 0; i < 28; i++) {
+        const cx = Math.random() * 1024;
+        const cy = 140 + Math.random() * 110;
+        const rw = 55 + Math.random() * 85;
+        const rh = 14 + Math.random() * 20;
+        ctx.fillStyle = `rgba(255, 250, 242, ${cloudAlpha * (0.4 + Math.random() * 0.5)})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rw, rh, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(cx + rw * 0.35, cy - rh * 0.4, rw * 0.5, rh * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    const daySkyTex = createSkyTexture('#4193c9', '#99cce6', '#f7ead6', 0.55);
+    const sunsetSkyTex = createSkyTexture('#1c2242', '#6e4963', '#f29e6c', 0.35);
+    const skyMat = new THREE.MeshBasicMaterial({ map: daySkyTex, side: THREE.BackSide, fog: false });
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(105, 32, 24), skyMat));
+
+    // =========================================================================
+    // 4. 灯光系统
+    // =========================================================================
+    const hemiLight = new THREE.HemisphereLight('#a8daf5', '#d9be94', 0.88);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight('#fff1d4', 1.75);
+    sunLight.position.set(11, 14, 9);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 42;
+    sunLight.shadow.camera.left = -10;
+    sunLight.shadow.camera.right = 10;
+    sunLight.shadow.camera.top = 10;
+    sunLight.shadow.camera.bottom = -10;
+    sunLight.shadow.bias = -0.0006;
+    sunLight.shadow.normalBias = 0.025;
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight('#7cc9e8', 0.48);
+    rimLight.position.set(-9, 6, -8);
+    scene.add(rimLight);
+
+    const lampLight = new THREE.PointLight('#ffbd78', 1.0, 6);
+    lampLight.position.set(2.15, 2.05, -0.05);
+    scene.add(lampLight);
+
+    // =========================================================================
+    // 5. 高质感程序化贴图生成器
+    // =========================================================================
+    function makeSandTex() {
+      const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#e5cfa9'; ctx.fillRect(0, 0, 512, 512);
+      for (let y = 0; y < 512; y += 6) {
+        ctx.fillStyle = `rgba(176,142,96,${0.045 + Math.sin(y * 0.14) * 0.035})`;
+        ctx.fillRect(0, y, 512, 3);
+      }
+      for (let i = 0; i < 12000; i++) {
+        ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,248,232,0.32)' : 'rgba(145,112,72,0.25)';
+        ctx.fillRect(Math.random() * 512, Math.random() * 512, 1.4, 1.4);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(12, 10);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function makeConcreteTex() {
+      const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#b4b1ab'; ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 8000; i++) {
+        const v = Math.random() > 0.5 ? 255 : 65;
+        ctx.fillStyle = `rgba(${v},${v},${v},${0.03 + Math.random() * 0.05})`;
+        ctx.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 3, 2 + Math.random() * 3);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function makeWalnutTex() {
+      const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#4f3526'; ctx.fillRect(0, 0, 512, 512);
+      for (let y = 0; y < 512; y += 3) {
+        const alpha = 0.04 + Math.random() * 0.08;
+        ctx.fillStyle = Math.random() > 0.35 ? `rgba(28,16,10,${alpha})` : `rgba(110,76,52,${alpha})`;
+        ctx.fillRect(0, y, 512, 2 + Math.random() * 2);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function makeLabelTex(title, sub) {
+      const c = document.createElement('canvas'); c.width = 512; c.height = 200;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#442d20'; ctx.fillRect(0, 0, 512, 200);
+      ctx.strokeStyle = '#d4a373'; ctx.lineWidth = 4;
+      ctx.strokeRect(20, 18, 472, 164);
+      ctx.fillStyle = '#f8f0e3'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = '700 44px Inter, PingFang SC, sans-serif';
+      ctx.fillText(title, 256, 86);
+      ctx.fillStyle = '#e5c191';
+      ctx.font = '500 22px Inter, PingFang SC, sans-serif';
+      ctx.fillText(sub, 256, 140);
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function makeCardTex(title, tag, c1, c2) {
+      const c = document.createElement('canvas'); c.width = 320; c.height = 400;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fcfaf6'; ctx.fillRect(0, 0, 320, 400);
+      const g = ctx.createLinearGradient(0, 0, 320, 260);
+      g.addColorStop(0, c1); g.addColorStop(1, c2);
+      ctx.fillStyle = g; ctx.fillRect(16, 16, 288, 250);
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.beginPath(); ctx.arc(220, 110, 52, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1f1b17'; ctx.font = '700 23px Inter, PingFang SC, sans-serif';
+      ctx.fillText(title, 22, 314);
+      ctx.fillStyle = '#6b7280'; ctx.font = '500 17px Inter, PingFang SC, sans-serif';
+      ctx.fillText(tag, 22, 348);
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function makeUmbrellaTex() {
+      const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      const stripes = 12;
+      const w = 512 / stripes;
+      for (let i = 0; i < stripes; i++) {
+        ctx.fillStyle = i % 2 === 0 ? '#f6efe2' : '#c96f53';
+        ctx.fillRect(i * w, 0, w, 512);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function makeResumeTex() {
+      const c = document.createElement('canvas'); c.width = 420; c.height = 540;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#1c1d21'; ctx.fillRect(0, 0, 420, 540);
+      ctx.strokeStyle = '#efe4d0'; ctx.lineWidth = 4; ctx.strokeRect(24, 24, 372, 492);
+      ctx.fillStyle = '#efe4d0'; ctx.textAlign = 'center';
+      ctx.font = '700 44px Inter, sans-serif'; ctx.fillText('RESUME', 210, 195);
+      ctx.font = '600 34px PingFang SC, sans-serif'; ctx.fillText('个人简历', 210, 260);
+      ctx.fillStyle = '#d4a373'; ctx.font = '500 22px PingFang SC, sans-serif'; ctx.fillText('葛洵希', 210, 326);
+      ctx.fillStyle = '#9ca3af'; ctx.font = '400 18px PingFang SC, sans-serif'; ctx.fillText('点击在线预览', 210, 385);
+      const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding; return tex;
+    }
+
+    function makeContactTex() {
+      const c = document.createElement('canvas'); c.width = 420; c.height = 260;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fbf7f0'; ctx.fillRect(0, 0, 420, 260);
+      ctx.strokeStyle = '#d5c7b2'; ctx.lineWidth = 6; ctx.strokeRect(14, 14, 392, 232);
+      ctx.fillStyle = '#0f766e'; ctx.textAlign = 'center';
+      ctx.font = '700 30px PingFang SC, sans-serif'; ctx.fillText('联系方式', 210, 82);
+      ctx.fillStyle = '#27272a'; ctx.font = '600 24px Inter, sans-serif'; ctx.fillText('15851916528', 210, 144);
+      ctx.font = '500 20px Inter, sans-serif'; ctx.fillText('2606068047@qq.com', 210, 188);
+      const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding; return tex;
+    }
+
+    function makeFlagTex() {
+      const c = document.createElement('canvas'); c.width = 400; c.height = 180;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#f6efe4'; ctx.fillRect(0, 0, 400, 180);
+      ctx.strokeStyle = '#cbbba2'; ctx.lineWidth = 6; ctx.strokeRect(8, 8, 384, 164);
+      ctx.fillStyle = '#2b2420'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = '700 34px Inter, PingFang SC, sans-serif'; ctx.fillText('AIGC Studio', 200, 74);
+      ctx.fillStyle = '#0f766e'; ctx.font = '600 22px PingFang SC, sans-serif'; ctx.fillText('作品展台 →', 200, 122);
+      const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding; return tex;
+    }
+
+    // =========================================================================
+    // 6. 海边沙滩、湿沙反光带、动态海面、远景岛屿、丰富环境道具
+    // =========================================================================
+    const sandTex = makeSandTex();
+    const sandGeo = new THREE.PlaneGeometry(120, 52, 72, 44);
+    sandGeo.rotateX(-Math.PI / 2);
+    const sPos = sandGeo.attributes.position;
+    for (let i = 0; i < sPos.count; i++) {
+      const x = sPos.getX(i);
+      const z = sPos.getZ(i);
+      const dist = Math.sqrt(x * x + z * z);
+      const flatten = Math.min(1, Math.max(0, (dist - 5.6) / 7.0));
+      const h = (Math.sin(x * 0.14) * 0.6 + Math.cos(z * 0.2) * 0.38) * flatten;
+      const slope = z < -5.8 ? (z + 5.8) * 0.065 : 0;
+      sPos.setY(i, h + slope);
+    }
+    sandGeo.computeVertexNormals();
+    const sandBeach = new THREE.Mesh(sandGeo, new THREE.MeshStandardMaterial({ map: sandTex, roughness: 0.94, metalness: 0.02 }));
+    sandBeach.position.set(0, 0, 4.5);
+    sandBeach.receiveShadow = true;
+    scene.add(sandBeach);
+
+    // 海岸线湿沙反光带
+    const wetSand = new THREE.Mesh(
+      new THREE.PlaneGeometry(110, 3.2),
+      new THREE.MeshPhysicalMaterial({ color: '#b99d73', roughness: 0.22, metalness: 0.06, clearcoat: 0.65, transparent: true, opacity: 0.72 })
+    );
+    wetSand.rotation.x = -Math.PI / 2;
+    wetSand.position.set(0, -0.14, -4.4);
+    scene.add(wetSand);
+
+    // 碧蓝海面
+    const oceanGeo = new THREE.PlaneGeometry(180, 90, 64, 32);
+    oceanGeo.rotateX(-Math.PI / 2);
+    const oceanMat = new THREE.MeshPhysicalMaterial({
+      color: '#178ea6', roughness: 0.15, metalness: 0.14, clearcoat: 0.85, clearcoatRoughness: 0.15
+    });
+    const ocean = new THREE.Mesh(oceanGeo, oceanMat);
+    ocean.position.set(0, -0.34, -40);
+    scene.add(ocean);
+
+    // 双层滚动白色浪花
+    const foamMat1 = new THREE.MeshBasicMaterial({ color: '#f3fbfc', transparent: true, opacity: 0.65 });
+    const foam1 = new THREE.Mesh(new THREE.PlaneGeometry(120, 1.15), foamMat1);
+    foam1.rotation.x = -Math.PI / 2;
+    foam1.position.set(0, -0.12, -4.8);
+    scene.add(foam1);
+
+    const foamMat2 = new THREE.MeshBasicMaterial({ color: '#eef9fa', transparent: true, opacity: 0.4 });
+    const foam2 = new THREE.Mesh(new THREE.PlaneGeometry(120, 0.8), foamMat2);
+    foam2.rotation.x = -Math.PI / 2;
+    foam2.position.set(0, -0.18, -6.2);
+    scene.add(foam2);
+
+    // 远景海岛/海岸岬角剪影
+    const islandMat = new THREE.MeshStandardMaterial({ color: '#6b94a3', roughness: 0.95 });
+    const island1 = new THREE.Mesh(new THREE.ConeGeometry(16, 4.8, 12), islandMat);
+    island1.scale.set(2.4, 1.0, 0.7); island1.position.set(-28, 1.2, -52); scene.add(island1);
+    const island2 = new THREE.Mesh(new THREE.ConeGeometry(12, 3.6, 12), islandMat);
+    island2.scale.set(2.0, 1.0, 0.65); island2.position.set(30, 0.8, -48); scene.add(island2);
+
+    // 水泥桌下方木质甲板地板（稳稳托住展台）
+    const deckMat = new THREE.MeshStandardMaterial({ color: '#8f6b4b', roughness: 0.82 });
+    const deckGroup = new THREE.Group();
+    for (let i = 0; i < 10; i++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.06, 0.28), deckMat);
+      slat.position.set(0, 0.03, -1.35 + i * 0.31);
+      slat.receiveShadow = true;
+      slat.castShadow = true;
+      deckGroup.add(slat);
+    }
+    scene.add(deckGroup);
+
+    // 奶油×陶土红条纹沙滩遮阳伞（左后方）
+    const umbrellaGroup = new THREE.Group();
+    umbrellaGroup.position.set(-4.15, 0, -1.35);
+    umbrellaGroup.rotation.z = 0.22;
+    umbrellaGroup.rotation.x = 0.1;
+    const poleMat = new THREE.MeshStandardMaterial({ color: '#5c402c', roughness: 0.72 });
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 4.1, 12), poleMat);
+    pole.position.y = 2.0; pole.castShadow = true; umbrellaGroup.add(pole);
+    const canopy = new THREE.Mesh(
+      new THREE.ConeGeometry(2.15, 0.78, 24, 1, true),
+      new THREE.MeshStandardMaterial({ map: makeUmbrellaTex(), side: THREE.DoubleSide, roughness: 0.85 })
+    );
+    canopy.position.y = 3.92; canopy.castShadow = true; umbrellaGroup.add(canopy);
+    scene.add(umbrellaGroup);
+
+    // 随风摆动的木质海边旗帜路牌（左侧）
+    const flagGroup = new THREE.Group();
+    flagGroup.position.set(-3.7, 0, 0.9);
+    const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.045, 2.7, 10), poleMat);
+    flagPole.position.y = 1.35; flagPole.castShadow = true; flagGroup.add(flagPole);
+    const flagBanner = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.38, 0.64),
+      new THREE.MeshStandardMaterial({ map: makeFlagTex(), side: THREE.DoubleSide, roughness: 0.82 })
+    );
+    flagBanner.position.set(0.7, 2.25, 0);
+    flagBanner.castShadow = true;
+    flagGroup.add(flagBanner);
+    scene.add(flagGroup);
+
+    // 海边鹅卵石、贝壳、海草
+    const stoneMat = new THREE.MeshStandardMaterial({ color: '#b8b0a4', roughness: 0.86 });
+    [[-4.8, 0.12, 1.8, 0.42], [-4.3, 0.08, 2.2, 0.25], [4.5, 0.14, 1.2, 0.44], [5.1, 0.09, -1.2, 0.3], [3.9, 0.08, 2.1, 0.2]].forEach(([x, y, z, r]) => {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), stoneMat);
+      rock.scale.set(1.25, 0.55, 1.0); rock.position.set(x, y, z); rock.castShadow = true; rock.receiveShadow = true; scene.add(rock);
+    });
+
+    const grassBlades = [];
+    const grassMat = new THREE.MeshStandardMaterial({ color: '#78915c', roughness: 0.9 });
+    [[-5.2, -1.6], [-5.9, 0.9], [4.8, -1.8], [5.6, 0.8]].forEach(([gx, gz]) => {
+      const g = new THREE.Group(); g.position.set(gx, 0, gz);
+      for (let i = 0; i < 7; i++) {
+        const b = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.58 + Math.random() * 0.38, 4), grassMat);
+        b.position.set((Math.random() - 0.5) * 0.25, 0.26, (Math.random() - 0.5) * 0.25);
+        b.rotation.set((Math.random() - 0.5) * 0.35, 0, (Math.random() - 0.5) * 0.45);
+        b.castShadow = true; g.add(b); grassBlades.push(b);
+      }
+      scene.add(g);
+    });
+
+    // =========================================================================
+    // 7. 建筑水泥长桌 + 丰富桌面道具
+    // =========================================================================
+    const concreteMat = new THREE.MeshStandardMaterial({ map: makeConcreteTex(), roughness: 0.85, metalness: 0.04 });
+    const tableTopY = 1.30;
+    const tableTop = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.24, 1.98), concreteMat);
+    tableTop.position.set(0, tableTopY - 0.12, 0);
+    tableTop.castShadow = true; tableTop.receiveShadow = true; scene.add(tableTop);
+
+    [-2.15, 2.15].forEach(lx => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.18, 1.5), concreteMat);
+      leg.position.set(lx, 0.62, 0); leg.castShadow = true; leg.receiveShadow = true; scene.add(leg);
+    });
+
+    const interactables = [];
+    const crateCardGroups = [];
+    function reg(mesh, type, label) { mesh.userData = { type, label }; interactables.push(mesh); }
+
+    const standMat = new THREE.MeshStandardMaterial({ color: '#3b3029', roughness: 0.72 });
+
+    // 个人简历夹
+    const resumeGroup = new THREE.Group();
+    resumeGroup.position.set(-1.55, tableTopY + 0.02, -0.18); resumeGroup.rotation.y = 0.2;
+    const rStand = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.34), standMat); rStand.position.y = 0.04; rStand.castShadow = true; resumeGroup.add(rStand);
+    const rCover = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.12, 0.06), new THREE.MeshStandardMaterial({ map: makeResumeTex(), roughness: 0.42 }));
+    rCover.position.set(0, 0.62, 0); rCover.rotation.x = -0.12; rCover.castShadow = true; resumeGroup.add(rCover);
+    scene.add(resumeGroup); reg(rCover, 'resume', '个人简历 · 葛洵希（点击预览）');
+
+    // 木质场记板装饰（简历右侧）
+    const clapGroup = new THREE.Group();
+    clapGroup.position.set(-0.62, tableTopY + 0.02, 0.38); clapGroup.rotation.set(0, 0.32, 0);
+    const clapBody = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.44, 0.04), new THREE.MeshStandardMaterial({ color: '#222428', roughness: 0.65 }));
+    clapBody.position.y = 0.22; clapBody.castShadow = true; clapGroup.add(clapBody);
+    const clapTop = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.09, 0.045), new THREE.MeshStandardMaterial({ color: '#f2ece1', roughness: 0.5 }));
+    clapTop.position.set(0, 0.48, 0); clapTop.rotation.z = 0.14; clapTop.castShadow = true; clapGroup.add(clapTop);
+    scene.add(clapGroup);
+
+    // 联系方式名片座
+    const contactGroup = new THREE.Group();
+    contactGroup.position.set(0.18, tableTopY + 0.02, -0.05); contactGroup.rotation.y = -0.06;
+    const cBase = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.28), standMat); cBase.position.y = 0.04; cBase.castShadow = true; contactGroup.add(cBase);
+    const cCard = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.66, 0.04), new THREE.MeshStandardMaterial({ map: makeContactTex(), roughness: 0.42 }));
+    cCard.position.set(0, 0.38, 0); cCard.rotation.x = -0.14; cCard.castShadow = true; contactGroup.add(cCard);
+    scene.add(contactGroup); reg(cCard, 'contact', '联系方式 · 一键复制电话 / 邮箱');
+
+    // 两个无字极简几何徽章摆件（无 B站 / 小红书文字）
+    const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.12), new THREE.MeshStandardMaterial({ color: '#ebe2d4', roughness: 0.42 }));
+    b1.position.set(1.12, tableTopY + 0.18, -0.22); b1.rotation.y = -0.16; b1.castShadow = true; scene.add(b1);
+    const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.12), new THREE.MeshStandardMaterial({ color: '#7ea39d', roughness: 0.4 }));
+    b2.position.set(1.52, tableTopY + 0.18, -0.18); b2.rotation.y = -0.24; b2.castShadow = true; scene.add(b2);
+
+    // 陶瓷咖啡杯
+    const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.095, 0.22, 16), new THREE.MeshStandardMaterial({ color: '#e6dfd3', roughness: 0.35 }));
+    mug.position.set(1.32, tableTopY + 0.12, 0.46); mug.castShadow = true; scene.add(mug);
+
+    // 极简奶油陶土暖光台灯
+    const lampGroup = new THREE.Group(); lampGroup.position.set(2.15, tableTopY + 0.02, -0.05);
+    const lBase = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.32, 0.32, 24), new THREE.MeshStandardMaterial({ color: '#c87355', roughness: 0.62 }));
+    lBase.position.y = 0.16; lBase.castShadow = true; lampGroup.add(lBase);
+    const lStem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.38, 12), concreteMat); lStem.position.y = 0.48; lampGroup.add(lStem);
+    const shadeMat = new THREE.MeshStandardMaterial({ color: '#fff1dc', emissive: '#ffbe7a', emissiveIntensity: 0.42, roughness: 0.48 });
+    const lShade = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 0.34, 24), shadeMat); lShade.position.y = 0.74; lShade.castShadow = true; lampGroup.add(lShade);
+    scene.add(lampGroup);
+
+    // =========================================================================
+    // 8. 三个深胡桃木档案箱（黄铜包角 + 高清木纹 + 零 Z-fighting）
+    // =========================================================================
+    const walnutMat = new THREE.MeshStandardMaterial({ map: makeWalnutTex(), roughness: 0.74 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#cfa560', metalness: 0.78, roughness: 0.28 });
+
+    function createCrate(x, z, rotY, title, sub, type, colors, labels) {
+      const g = new THREE.Group();
+      g.position.set(x, 0.065, z); // 严格放在木甲板顶面之上
+      g.rotation.y = rotY;
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.08, 1.08), walnutMat); base.position.y = 0.04; base.castShadow = true; base.receiveShadow = true; g.add(base);
+      const front = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.68, 0.08), walnutMat); front.position.set(0, 0.42, 0.50); front.castShadow = true; g.add(front);
+      const label = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.58), new THREE.MeshBasicMaterial({ map: makeLabelTex(title, sub) }));
+      label.position.set(0, 0.42, 0.555); // 与 front 留出 0.015 间隙
+      g.add(label);
+
+      const back = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.82, 0.08), walnutMat); back.position.set(0, 0.49, -0.50); back.castShadow = true; g.add(back);
+      const sideGeo = new THREE.BoxGeometry(0.08, 0.74, 0.92);
+      const lSide = new THREE.Mesh(sideGeo, walnutMat); lSide.position.set(-0.78, 0.45, 0); lSide.castShadow = true; g.add(lSide);
+      const rSide = new THREE.Mesh(sideGeo, walnutMat); rSide.position.set(0.78, 0.45, 0); rSide.castShadow = true; g.add(rSide);
+
+      // 四角黄铜包角装饰
+      [[-0.81, 0.53], [0.81, 0.53]].forEach(([bx, bz]) => {
+        const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 0.09), brassMat);
+        bracket.position.set(bx, 0.70, bz); g.add(bracket);
+      });
+
+      const cards = [];
+      for (let i = 0; i < 3; i++) {
+        const card = new THREE.Mesh(
+          new THREE.BoxGeometry(1.26, 0.94, 0.03),
+          new THREE.MeshStandardMaterial({ map: makeCardTex(labels[i], sub, colors[i][0], colors[i][1]), roughness: 0.46 })
+        );
+        const by = 0.60 + i * 0.075;
+        card.position.set(0, by, 0.22 - i * 0.20);
+        card.rotation.x = -0.10; card.castShadow = true;
+        card.userData = { by, rZ: (i - 1) * 0.02 };
+        g.add(card); cards.push(card);
+      }
+      crateCardGroups.push({ type, cards });
+
+      const hit = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.18, 1.14), new THREE.MeshBasicMaterial({ visible: false }));
+      hit.position.y = 0.58; g.add(hit);
+      reg(hit, type, `${title} · 点击观看视频与完整分镜`);
+      scene.add(g);
+    }
+
+    createCrate(-2.08, 2.08, 0.14, '01 《梦》', '写实电影感 AI 短片', 'dream',
+      [['#334155', '#0f172a'], ['#475569', '#1e3a5f'], ['#1e293b', '#0d9488']],
+      ['高台对峙 · 关键帧', '暴雨淹校 · 电影感', '无限循环 · 9 镜分镜']);
+    createCrate(0.0, 2.22, 0.0, '02 《小猪妹》', 'AI 角色短视频 · 萌系', 'piggy',
+      [['#fb7185', '#f9a8d4'], ['#f59e0b', '#fcd34d'], ['#f472b6', '#fb923c']],
+      ['暖调居家 · 角色设定', '7 镜分镜 · 双语交付', '3D 毛绒质感统一']);
+    createCrate(2.08, 2.08, -0.14, '03 《伴筑》', '产品设计 × AI 场景可视化', 'banzhu',
+      [['#f59e0b', '#f4a261'], ['#e76f51', '#f9c74f'], ['#2a9d8f', '#8ecae6']],
+      ['Rhino 建模 · 资产驱动', '围护/收纳/坐具/置物', '10 镜产品演示短片']);
+
+    // =========================================================================
+    // 9. 丝滑同向鼠标视差 + 交互逻辑
+    // =========================================================================
+    const mouse = { x: 0, y: 0, sx: 0, sy: 0 };
+    const pointer = new THREE.Vector2();
+    const raycaster = new THREE.Raycaster();
+    let hovered = null;
+    const tooltipEl = document.getElementById('hover-tooltip');
+    const tooltipText = document.getElementById('tooltip-text');
+
+    function updPtr(cx, cy) {
+      mouse.x = (cx / window.innerWidth) * 2 - 1;
+      mouse.y = -(cy / window.innerHeight) * 2 + 1;
+      mouse.sx = cx; mouse.sy = cy;
+      pointer.set(mouse.x, mouse.y);
+    }
+    window.addEventListener('mousemove', e => updPtr(e.clientX, e.clientY));
+    window.addEventListener('click', e => {
+      if (e.target.closest('button') || e.target.closest('#detail-modal') || e.target.closest('#list-overlay')) return;
+      updPtr(e.clientX, e.clientY);
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(interactables, false);
+      if (hits.length > 0) openModal(hits[0].object.userData.type);
+    });
+
+    function copyToClipboard(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); showToast(`已复制：${text}`); }
+      catch { showToast('请手动选中复制'); }
+      document.body.removeChild(ta);
+    }
+    let toastTimer;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      document.getElementById('toast-text').textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    // 本地视频选择回退
+    function loadLocalVideo(input, type) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const video = document.getElementById('modal-video-player');
+      const notice = document.getElementById('video-fallback-notice');
+      if (video) {
+        const objectUrl = URL.createObjectURL(file);
+        video.src = objectUrl;
+        video.load();
+        video.play().catch(() => {});
+        if (notice) notice.classList.add('hidden');
+        showToast(`已加载本地视频：${file.name}（仅当前浏览器会话有效）`);
+      }
+    }
+
+    function applyVideoLinkFromModal(type) {
+      const input = document.getElementById('modal-video-url-input');
+      const video = document.getElementById('modal-video-player');
+      const notice = document.getElementById('video-fallback-notice');
+      if (!input || !video) return;
+      const saved = saveVideoUrl(type, input.value);
+      if (!saved) {
+        video.src = PROJECTS[type].videoSrc;
+        video.load();
+        showToast('已恢复默认文件名，可粘贴新链接或选本地 MP4');
+        return;
+      }
+      const parsed = normalizePlayableVideoUrl(saved);
+      video.src = parsed.src;
+      video.load();
+      video.play().catch(() => {});
+      if (notice) {
+        if (parsed.kind === 'link') {
+          notice.classList.remove('hidden');
+          const tip = document.getElementById('video-fallback-tip');
+          if (tip) {
+            tip.textContent = '你粘贴的可能是网页分享链接而非直链 MP4，若播放器内无法直接出画面，可点右侧「在新窗口打开链接」。';
+          }
+          const openBtn = document.getElementById('video-open-external-btn');
+          if (openBtn) {
+            openBtn.href = parsed.src;
+            openBtn.classList.remove('hidden');
+          }
+        } else {
+          notice.classList.add('hidden');
+        }
+      }
+      showToast('已保存并尝试加载视频链接');
+    }
+
+    function handleModalVideoError(type) {
+      const notice = document.getElementById('video-fallback-notice');
+      const tip = document.getElementById('video-fallback-tip');
+      const openBtn = document.getElementById('video-open-external-btn');
+      const currentUrl = getEffectiveVideoSrc(type);
+      if (notice) notice.classList.remove('hidden');
+      if (tip) {
+        tip.textContent = 'Netlify Drop 不会托管超过 25MB 的 MP4 成片，因此当前未找到可播放的视频文件。你可以直接粘贴视频直链/分享链接并点「加载视频」，或点「选择本地 MP4 播放」。';
+      }
+      if (openBtn) {
+        if (currentUrl && /^https?:\/\//i.test(currentUrl)) {
+          openBtn.href = currentUrl;
+          openBtn.classList.remove('hidden');
+        } else {
+          openBtn.classList.add('hidden');
+        }
+      }
+    }
+
+    function openVideoManager() {
+      const modal = document.getElementById('detail-modal');
+      const badge = document.getElementById('modal-badge');
+      const title = document.getElementById('modal-title');
+      const body = document.getElementById('modal-body');
+      const savedMap = getSavedVideoMap();
+
+      badge.textContent = '免改代码 · 链接管理';
+      title.textContent = '统一配置 3 个项目的视频链接';
+      body.innerHTML = `
+        <div class="info-box p-3.5 text-xs space-y-1 opacity-90">
+          <div class="font-bold text-teal-700">为什么需要在这里填链接？</div>
+          <div>Netlify Drop / Cloudflare Pages 不会把大体积 MP4 一起发布到网页里。在这里粘贴视频直链或分享链接后，会自动保存在当前浏览器（localStorage），无需修改 HTML 代码。</div>
+        </div>
+        <div class="space-y-3">
+          ${[
+            ['dream', '01 《梦》', VIDEO_SEARCH_NAMES.dream],
+            ['piggy', '02 《小猪妹》', VIDEO_SEARCH_NAMES.piggy],
+            ['banzhu', '03 《伴筑》', VIDEO_SEARCH_NAMES.banzhu]
+          ].map(([key, label, fileName]) => `
+            <div class="info-box p-4 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-bold text-sm">${label}</div>
+                <button onclick="copyToClipboard('${fileName.replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-full bg-black/5 hover:bg-black/10 text-[11px] font-medium cursor-pointer">
+                  复制原文件名：${fileName}
+                </button>
+              </div>
+              <input id="mgr-url-${key}" type="url" value="${(savedMap[key] || '').replace(/"/g, '&quot;')}" placeholder="粘贴视频直链 / 网盘或视频页分享链接" class="w-full px-3.5 py-2 rounded-xl border border-black/15 bg-white text-neutral-900 text-xs focus:outline-none focus:ring-2 focus:ring-teal-600" />
+            </div>
+          `).join('')}
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <button onclick="clearAllSavedVideos()" class="px-4 py-2 rounded-full bg-black/10 text-xs font-semibold cursor-pointer hover:bg-black/15">清空已存链接</button>
+          <button onclick="saveAllVideosFromManager()" class="px-5 py-2 rounded-full bg-teal-700 text-white text-xs font-semibold cursor-pointer hover:opacity-90">保存全部链接</button>
+        </div>
+      `;
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function saveAllVideosFromManager() {
+      ['dream', 'piggy', 'banzhu'].forEach(key => {
+        const el = document.getElementById(`mgr-url-${key}`);
+        if (el) saveVideoUrl(key, el.value);
+      });
+      showToast('已保存 3 个项目的视频链接');
+      closeModal();
+    }
+
+    function clearAllSavedVideos() {
+      try { localStorage.removeItem(VIDEO_STORAGE_KEY); } catch {}
+      ['dream', 'piggy', 'banzhu'].forEach(key => {
+        const el = document.getElementById(`mgr-url-${key}`);
+        if (el) el.value = '';
+      });
+      showToast('已清空保存的视频链接');
+    }
+
+    // Tab 切换
+    function switchProjectTab(tabName) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== tabName));
+    }
+
+    function openModal(type) {
+      const modal = document.getElementById('detail-modal');
+      const badge = document.getElementById('modal-badge');
+      const title = document.getElementById('modal-title');
+      const body = document.getElementById('modal-body');
+
+      if (PROJECTS[type]) {
+        const p = PROJECTS[type];
+        const savedUrl = getSavedVideoMap()[type] || '';
+        const activeSrc = getEffectiveVideoSrc(type);
+        const searchName = VIDEO_SEARCH_NAMES[type] || p.videoSrc;
+        badge.textContent = p.badge;
+        title.textContent = p.title;
+        body.innerHTML = `
+          <!-- 顶部视频播放器 + 免改代码助手栏 -->
+          <div class="space-y-2.5">
+            <div class="rounded-2xl overflow-hidden bg-black shadow-inner">
+              <video id="modal-video-player" controls preload="metadata" playsinline class="w-full ${p.aspectClass} bg-black" src="${activeSrc}" onerror="handleModalVideoError('${type}')">
+                您的浏览器不支持 HTML5 视频播放。
+              </video>
+            </div>
+
+            <div class="info-box p-3 space-y-2">
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input id="modal-video-url-input" type="url" value="${savedUrl.replace(/"/g, '&quot;')}" placeholder="粘贴视频直链 / 分享链接（自动保存到浏览器）" class="flex-1 px-3 py-2 rounded-xl border border-black/15 bg-white text-neutral-900 text-xs focus:outline-none focus:ring-2 focus:ring-teal-600" />
+                <div class="flex items-center gap-2 shrink-0">
+                  <button onclick="applyVideoLinkFromModal('${type}')" class="px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold cursor-pointer hover:opacity-90 transition">
+                    加载视频
+                  </button>
+                  <label class="px-3.5 py-2 rounded-xl bg-neutral-900 text-white text-xs font-semibold cursor-pointer hover:opacity-90 transition">
+                    选择本地 MP4 播放
+                    <input type="file" accept="video/*" class="hidden" onchange="loadLocalVideo(this, '${type}')" />
+                  </label>
+                </div>
+              </div>
+              <div id="video-fallback-notice" class="hidden rounded-xl bg-amber-500/15 border border-amber-600/30 p-3 text-xs space-y-2">
+                <div id="video-fallback-tip" class="font-medium leading-relaxed">
+                  Netlify Drop 不会托管超过 25MB 的 MP4 成片，因此当前未找到可播放的视频文件。
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button onclick="copyToClipboard('${searchName.replace(/'/g, "\\'")}')" class="px-3 py-1.5 rounded-full bg-amber-700 text-white text-[11px] font-semibold cursor-pointer hover:opacity-90">
+                    复制项目名去网盘/视频页找
+                  </button>
+                  <a id="video-open-external-btn" href="#" target="_blank" rel="noopener noreferrer" class="hidden px-3 py-1.5 rounded-full bg-white text-neutral-900 border border-black/15 text-[11px] font-semibold hover:bg-neutral-100">
+                    在新窗口打开链接
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4 个文档分页 Tab -->
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-black/10">
+            <button class="tab-btn active" data-tab="overview" onclick="switchProjectTab('overview')">概览与亮点</button>
+            <button class="tab-btn" data-tab="script" onclick="switchProjectTab('script')">设定与剧本</button>
+            <button class="tab-btn" data-tab="storyboard" onclick="switchProjectTab('storyboard')">完整分镜与提示词</button>
+            <button class="tab-btn" data-tab="revision" onclick="switchProjectTab('revision')">流程与返修复盘</button>
+          </div>
+
+          <!-- Tab 1: 概览与亮点 -->
+          <div class="tab-panel space-y-4" data-panel="overview">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              ${p.meta.map(([k, v]) => `<div class="info-box p-3 text-xs"><span class="opacity-60">${k}：</span><strong>${v}</strong></div>`).join('')}
+            </div>
+            <div>
+              <h3 class="font-bold text-amber-700 mb-1.5">项目概述</h3>
+              <p class="text-xs sm:text-sm opacity-90 leading-relaxed">${p.overview}</p>
+            </div>
+            <div class="info-box p-3 text-xs opacity-80"><strong>合规说明：</strong>${p.compliance}</div>
+          </div>
+
+          <!-- Tab 2: 设定与剧本 -->
+          <div class="tab-panel hidden space-y-4" data-panel="script">
+            <div>
+              <h3 class="font-bold text-amber-700 mb-2">角色与固定特征词</h3>
+              <div class="space-y-2">
+                ${p.characters.map(c => `<div class="info-box p-3 text-xs sm:text-sm"><strong>${c.name}：</strong>${c.desc}</div>`).join('')}
+              </div>
+            </div>
+            <div>
+              <h3 class="font-bold text-amber-700 mb-2">场景设定</h3>
+              <ul class="list-disc pl-5 space-y-1 text-xs sm:text-sm opacity-90">${p.scenes.map(s => `<li>${s}</li>`).join('')}</ul>
+            </div>
+            <div>
+              <h3 class="font-bold text-amber-700 mb-2">剧本主线</h3>
+              <div class="space-y-1.5 text-xs sm:text-sm opacity-90">${p.script.map(s => `<div class="info-box px-3.5 py-2">${s}</div>`).join('')}</div>
+            </div>
+          </div>
+
+          <!-- Tab 3: 完整分镜与提示词 -->
+          <div class="tab-panel hidden space-y-3" data-panel="storyboard">
+            <div class="overflow-x-auto rounded-2xl border border-black/10">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead class="bg-black/5">
+                  <tr>
+                    <th class="p-2.5 border-b border-black/10 w-28">镜头</th>
+                    <th class="p-2.5 border-b border-black/10 w-28">景别 / 机位</th>
+                    <th class="p-2.5 border-b border-black/10">画面与动作 / 声音</th>
+                    <th class="p-2.5 border-b border-black/10 w-72">中文提示词</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${p.storyboard.map(s => `
+                    <tr class="border-b border-black/10 align-top">
+                      <td class="p-2.5 font-bold">${s.no}</td>
+                      <td class="p-2.5 opacity-80">${s.cam}</td>
+                      <td class="p-2.5 space-y-1"><div>${s.act}</div><div class="opacity-65">🎵 ${s.snd}</div></td>
+                      <td class="p-2.5 opacity-90 leading-relaxed">${s.prompt}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 4: 流程与返修复盘 -->
+          <div class="tab-panel hidden space-y-4" data-panel="revision">
+            <div>
+              <h3 class="font-bold text-amber-700 mb-1.5">制作流程</h3>
+              <ul class="list-disc pl-5 space-y-1 text-xs sm:text-sm opacity-90">${p.workflow.map(w => `<li>${w}</li>`).join('')}</ul>
+            </div>
+            <div>
+              <h3 class="font-bold text-teal-700 mb-1.5">翻车与返修记录</h3>
+              <ul class="list-disc pl-5 space-y-1 text-xs sm:text-sm opacity-90">${p.revisions.map(r => `<li>${r}</li>`).join('')}</ul>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div class="info-box p-3"><div class="font-bold text-teal-700 mb-1">项目亮点</div>${p.strengths}</div>
+              <div class="info-box p-3"><div class="font-bold text-amber-700 mb-1">当前局限</div>${p.limits}</div>
+              <div class="info-box p-3"><div class="font-bold text-neutral-700 mb-1">下一步计划</div>${p.nextSteps}</div>
+            </div>
+          </div>
+        `;
+      } else if (type === 'resume') {
+        badge.textContent = '个人简历 RESUME';
+        title.textContent = '葛洵希 · AIGC 视频创作实习生';
+        body.innerHTML = `
+          <div class="info-box p-4 space-y-1">
+            <div class="font-bold text-base">葛洵希 ｜ 女 ｜ 20岁</div>
+            <div class="text-xs opacity-80">求职意向：AIGC 视频创作实习生</div>
+            <div class="text-xs font-semibold text-teal-700">到岗时间：1月上旬可到岗 · 实习 3 个月 · 每周 5 天</div>
+          </div>
+          <div>
+            <h3 class="font-bold text-amber-700 mb-1.5">教育经历</h3>
+            <p class="text-xs sm:text-sm"><strong>南京工程学院</strong> · 本科 · 产品设计（2024–2028）</p>
+          </div>
+          <div>
+            <h3 class="font-bold text-amber-700 mb-1.5">个人优势</h3>
+            <p class="text-xs sm:text-sm opacity-90 leading-relaxed">产品设计背景 + AIGC 实践双能力：能独立完成从策划、剧本、分镜到生成、返修、后期的完整链路；重视角色/产品跨镜一致性与画面风格统一，习惯记录翻车原因并复盘迭代；具备用户调研与需求梳理能力，能快速承接 AIGC 内容制作的基础工作。</p>
+          </div>
+          <div>
+            <h3 class="font-bold text-amber-700 mb-1.5">专业技能</h3>
+            <div class="flex flex-wrap gap-1.5">
+              ${['即梦 AI', 'Gemini', 'LibTV', 'happywan', 'Rhino', 'KeyShot', 'Creo', 'SolidWorks', 'CAD', 'Photoshop', 'Illustrator', 'Excel', 'PowerPoint', 'ChatGPT'].map(t =>
+                `<span class="text-xs font-medium px-2.5 py-1 rounded-full bg-teal-700/10 text-teal-800">${t}</span>`
+              ).join('')}
+            </div>
+          </div>
+        `;
+      } else if (type === 'contact') {
+        badge.textContent = '联系方式 CONTACT';
+        title.textContent = '欢迎联系我';
+        body.innerHTML = `
+          <div class="space-y-3">
+            <div class="info-box flex items-center justify-between p-4">
+              <div><div class="text-xs opacity-65">电话</div><div class="font-bold text-base">15851916528</div></div>
+              <button onclick="copyToClipboard('15851916528')" class="px-4 py-2 rounded-full bg-neutral-900 text-white text-xs font-semibold cursor-pointer hover:opacity-90">一键复制</button>
+            </div>
+            <div class="info-box flex items-center justify-between p-4">
+              <div><div class="text-xs opacity-65">邮箱</div><div class="font-bold text-base">2606068047@qq.com</div></div>
+              <button onclick="copyToClipboard('2606068047@qq.com')" class="px-4 py-2 rounded-full bg-neutral-900 text-white text-xs font-semibold cursor-pointer hover:opacity-90">一键复制</button>
+            </div>
+          </div>
+        `;
+      }
+
+      modal.classList.remove('hidden'); modal.classList.add('flex');
+    }
+
+    function closeModal() {
+      const video = document.getElementById('modal-video-player');
+      if (video) video.pause();
+      const modal = document.getElementById('detail-modal');
+      modal.classList.add('hidden'); modal.classList.remove('flex');
+    }
+    function openListOverlay() { const el = document.getElementById('list-overlay'); el.classList.remove('hidden'); el.classList.add('flex'); }
+    function closeListOverlay() { const el = document.getElementById('list-overlay'); el.classList.add('hidden'); el.classList.remove('flex'); }
+
+    // 光线切换
+    function setLightingMode(mode) {
+      const bD = document.getElementById('btn-day');
+      const bS = document.getElementById('btn-sunset');
+      if (mode === 'day') {
+        document.body.classList.remove('sunset-mode');
+        skyMat.map = daySkyTex; skyMat.needsUpdate = true;
+        scene.fog.color.set('#d2e4ec');
+        hemiLight.color.set('#a8daf5'); hemiLight.groundColor.set('#d9be94'); hemiLight.intensity = 0.88;
+        sunLight.color.set('#fff1d4'); sunLight.intensity = 1.75; sunLight.position.set(11, 14, 9);
+        oceanMat.color.set('#178ea6'); lampLight.intensity = 1.0; shadeMat.emissiveIntensity = 0.42;
+        bD.className = 'px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer bg-teal-700 text-white';
+        bS.className = 'px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer hover:bg-black/5';
+      } else {
+        document.body.classList.add('sunset-mode');
+        skyMat.map = sunsetSkyTex; skyMat.needsUpdate = true;
+        scene.fog.color.set('#5a4356');
+        hemiLight.color.set('#7a6ea8'); hemiLight.groundColor.set('#70483d'); hemiLight.intensity = 0.6;
+        sunLight.color.set('#ff9b5e'); sunLight.intensity = 1.3; sunLight.position.set(-10, 6, -8);
+        oceanMat.color.set('#224b6b'); lampLight.intensity = 2.9; shadeMat.emissiveIntensity = 0.96;
+        bS.className = 'px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer bg-amber-600 text-white';
+        bD.className = 'px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer hover:bg-white/10';
+      }
+    }
+
+    // 动画循环
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      // 海浪滚动与微风摆动动画
+      foam1.position.z = -4.8 + Math.sin(t * 0.9) * 0.34;
+      foamMat1.opacity = 0.46 + Math.sin(t * 0.9) * 0.2;
+      foam2.position.z = -6.2 + Math.sin(t * 0.9 - 1.2) * 0.38;
+      flagBanner.rotation.y = Math.sin(t * 1.4) * 0.08;
+      grassBlades.forEach((b, i) => { b.rotation.z = Math.sin(t * 1.5 + i) * 0.09; });
+
+      // 丝滑同向鼠标视差
+      const targetX = baseCamPos.x + mouse.x * 1.48;
+      const targetY = baseCamPos.y + mouse.y * 0.46;
+      camera.position.x += (targetX - camera.position.x) * 0.04;
+      camera.position.y += (targetY - camera.position.y) * 0.04;
+      camera.lookAt(0, 1.0, 0.45);
+
+      // 悬停射线
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(interactables, false);
+      const nh = hits.length > 0 ? hits[0].object : null;
+      if (nh !== hovered) { hovered = nh; document.body.style.cursor = hovered ? 'pointer' : 'default'; }
+      if (hovered) {
+        tooltipText.textContent = hovered.userData.label;
+        tooltipEl.style.left = `${mouse.sx}px`; tooltipEl.style.top = `${mouse.sy}px`;
+        tooltipEl.classList.remove('opacity-0'); tooltipEl.classList.add('opacity-100');
+      } else {
+        tooltipEl.classList.add('opacity-0'); tooltipEl.classList.remove('opacity-100');
+      }
+
+      // 木箱卡片悬停上浮
+      crateCardGroups.forEach(cg => {
+        const isH = hovered && hovered.userData.type === cg.type;
+        cg.cards.forEach((card, i) => {
+          const gy = isH ? card.userData.by + 0.22 + i * 0.04 : card.userData.by;
+          const gr = isH ? (i - 1) * 0.06 : card.userData.rZ;
+          card.position.y += (gy - card.position.y) * 0.1;
+          card.rotation.z += (gr - card.rotation.z) * 0.1;
+        });
+      });
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    window.onload = function () {
+      animate();
+      setTimeout(() => document.getElementById('loader').classList.add('hidden'), 300);
+    };
+  </script>
+</body>
+</html>
